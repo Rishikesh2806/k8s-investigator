@@ -1,0 +1,47 @@
+# Least-privilege tool policy for the k8s investigator agent.
+#
+# Enforced at runtime by ToolPolicyPlugin on every tool call, whatever tools the
+# agent code defines. It is meant to be owned by the platform team, not the agent
+# developers: point TOOL_POLICY_PATH at a copy they control (for example a
+# Kubernetes ConfigMap mounted read-only) to override this default.
+#
+# Rules:
+#   - A tool runs only if it is listed under `allow`.
+#   - `deny` always wins over `allow`. It names known-dangerous tools so a
+#     reviewer sees the intent, but anything not allowed is denied anyway.
+#   - If this file is missing or invalid, every tool call is denied (fail closed).
+version: 1
+default: deny
+
+allow:
+  # Live cluster, read-only (local kubectl or the in-cluster MCP server)
+  - kubectl_get
+  - kubectl_describe
+  - kubectl_events
+  - kubectl_top
+  - get_pod_logs
+  - get_pod_events
+  - get_deployment_history
+  - get_nodes_info
+  # Offline: pasted logs or a local log bundle
+  - list_log_artifacts
+  - read_log_slice
+  - search_log_artifacts
+  - parse_k8s_artifacts
+  # Framework tools: memory recall and the structured-output step
+  - preload_memory
+  - set_model_response
+
+deny:
+  # Changes to the cluster
+  - restart_deployment
+  - rollout_restart
+  - scale_deployment
+  - delete_pod
+  - kubectl_apply
+  - kubectl_delete
+  - kubectl_patch
+  - kubectl_exec
+  # Secret material
+  - get_secret
+  - read_secret

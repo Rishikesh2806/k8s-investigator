@@ -40,7 +40,7 @@ _REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     # Common key=value or key: value secret patterns
     (
         re.compile(
-            r"(?i)(\b(?:password|passwd|pwd|secret|client_secret|api_key|apikey|access_token|refresh_token|auth_token|token|private_key|aws_secret_access_key)\b\s*[:=]\s*['\"]?)([^\s'\",;}{]{4,})(['\"]?)"
+            r"(?i)(\b[A-Za-z0-9_.-]*?(?:password|passwd|pwd|secret|api_?key|access_?token|refresh_?token|auth_?token|token|private_?key|credentials?)(?![A-Za-z])\s*[:=]\s*['\"]?)([^\s'\",;}{<][^\s'\",;}{]{3,})(['\"]?)"
         ),
         r"\1[REDACTED_SECRET]\3",
     ),
@@ -83,5 +83,22 @@ def redact_structure(value: Any) -> Any:
     if isinstance(value, tuple):
         return tuple(redact_structure(item) for item in value)
     if isinstance(value, dict):
-        return {k: redact_structure(v) for k, v in value.items()}
+        return {
+            k: "[REDACTED_SECRET]"
+            if isinstance(k, str) and isinstance(v, str) and v and _is_secret_key(k)
+            else redact_structure(v)
+            for k, v in value.items()
+        }
     return value
+
+
+# Keys whose string values are secrets in structured results, e.g. the data of
+# a Secret ({"DB_PASSWORD": "..."}) or env-style keys like STRIPE_API_KEY.
+_SECRET_KEY_RE = re.compile(
+    r"(?i)(password|passwd|pwd|secret|api_?key|access_?token|refresh_?token|auth_?token"
+    r"|^token$|_token$|private_?key|credentials?$)"
+)
+
+
+def _is_secret_key(key: str) -> bool:
+    return bool(_SECRET_KEY_RE.search(key))

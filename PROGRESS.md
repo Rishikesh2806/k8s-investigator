@@ -64,3 +64,11 @@
 - Eval round 2 (AI Studio, `gemini-3.5-flash-lite` as agent and judge): `agents-cli eval generate --concurrency 1` then `eval grade --traces artifacts/traces/traces_20261214_172806.json --config tests/eval/eval_config.yaml --qps 0.2` -> 3/3 cases, custom_response_quality 5.00 (threshold 4). Results in `artifacts/grade_results_aistudio/`. Old traces backed up to `artifacts/traces_before_2026-12-14/`.
 - Free-tier eval tips: run cases one at a time; pass `--traces <file>` to grade (otherwise it grades every file in `artifacts/traces/`); keep `--qps` low.
 - Caveat: the same lite model grades its own answers, which is weaker than the earlier Vertex judge; the 10-case synthesized eval (`synth_eval_config.yaml`) still needs Vertex.
+
+## 2026-12-14: Day 8, least-privilege tool policy (local equivalent of the Agent Gateway)
+- Gap found: `ReadOnlyAndRedactionPlugin` only checks known kubectl tool names, so any newly added tool (e.g. `restart_deployment`, `get_secret`) ran unchecked.
+- Added `app/tool_policy.yaml` (allow list, explicit deny list, default deny, `TOOL_POLICY_PATH` override) and `ToolPolicyPlugin` (`app/tool_policy.py`), registered first in the App. Deny wins, an unusable policy denies everything, and each decision is logged as JSON on `k8s_investigator.tool_policy`.
+- Tests: `tests/unit/test_tool_policy.py` (shipped policy allows every tool the agent uses; dangerous/unlisted tools denied; fail closed; env override; real ADK runner with a scripted model proves the rogue tool functions never execute and the model never sees the secret).
+- Live demo `uv run python -m demos.policy_demo` on minikube (namespace `policy-demo`, fake secret): without the policy the agent restarted the deployment and printed the secret password; with it both calls returned `permission_denied`, no restart, no leak.
+- Second bug found by the demo: redaction missed env-style names (`DB_PASSWORD=...`: `\b` fails after `_`) and secret-named dict keys. Fixed in `app/redaction.py`, regression tests in `tests/unit/test_redaction_env_style.py`. Rerun: even without the policy the password is now masked.
+- `tests/unit`: 54 passed; lint clean.

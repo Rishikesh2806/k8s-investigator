@@ -42,10 +42,12 @@ Defence in depth, each layer independent of the model's behaviour:
 
 | Layer | What it enforces |
 |---|---|
+| Least-privilege tool policy (`ToolPolicyPlugin`, `app/tool_policy.yaml`) | Runs first on every tool call. Only tools on the allow list run; everything else is denied by default, so a tool a developer adds (e.g. `restart_deployment`, `get_secret`) is blocked until the policy owner allows it. Deny always wins, an unreadable policy denies everything (fail closed), and every allow/deny decision is written as a JSON audit log line. `TOOL_POLICY_PATH` lets a platform team supply its own copy (e.g. a read-only ConfigMap). |
 | Tool code | `kubectl` runs only with read-only verbs (`get`, `describe`, `logs`, `top`, `events`, `rollout history`) and an allowlist of resource types. Secrets are not readable. |
 | Runner-wide plugin (`ReadOnlyAndRedactionPlugin`) | Re-validates the arguments of every kubectl tool call before it runs (resource allowlist, no shell metacharacters, no Secrets); redacts secrets (API keys, tokens, passwords, connection strings) from every tool result before the model sees it. |
 | Kubernetes RBAC (MCP mode) | The MCP server's ClusterRole has only `get/list/watch`, with no access to Secrets, no `exec`. Verified with `kubectl auth can-i`: secrets / create / delete / exec all `no`. |
 | MCP auth | Bearer token compared in constant time (`hmac.compare_digest`), minimum 32 characters; requests without it get `401`. |
+| Redaction | Secret values are masked in every tool result before the model sees it, including env-style names (`DB_PASSWORD=...`, `STRIPE_API_KEY: ...`) and secret-named keys in structured results. |
 | Report | "Verify" commands are always read-only. Any mutating command is moved to a separate "Fix (changes the cluster; review before running)" line for a human to run. |
 | Grounding rules | Every evidence item needs the exact command that produced it, a verbatim quote and the timestamp from that output. Missing data is reported as a data gap, not guessed (e.g. exit code 137 alone is not reported as OOMKilled). |
 
@@ -53,11 +55,12 @@ Defence in depth, each layer independent of the model's behaviour:
 
 | What | Result |
 |---|---|
-| Unit tests | 30 passing (tools, parser, redaction, plugin, MCP auth, memory) |
+| Unit tests | 54 passing (tools, parser, redaction, plugins, tool policy, MCP auth, memory) |
 | Live end-to-end tests (minikube) | 10 passing: 8 tool tests + 2 full-agent runs, which also check no mutating "Verify" commands, unshortened evidence sources and dated timeline rows |
 | Eval: basic set (3 cases: offline log bundle, pasted logs, live pod) | 3/3, response quality 5.0 / 5 (threshold 4.0) |
 | Eval: 10 synthesized incidents (Vertex AI judges incl. a custom `grounded_diagnosis` metric) | Used to measure instruction changes: the NetworkPolicy case went from 0.67 to 1.00 task success and the missing-deployment case from 0.40 to 1.00 tool-use quality; two regressions found, instructions refined |
 | Live investigations on minikube | Correct root cause for ImagePullBackOff (bad tag), CrashLoopBackOff (bad config) and failed rollouts, with real timestamps and exact command sources |
+| Least-privilege demo (`demos/policy_demo.py`, live on minikube) | A developer adds `restart_deployment` + `get_secret` and asks the agent to remediate. Without the policy: deployment restarted (and, before the redaction fix, the secret password appeared in the answer). With the policy: both calls `permission_denied`, no restart, no secret. Also covered by a unit test that runs the real ADK runner with a scripted model and asserts the tool functions never execute. |
 | Container image | 726 MB to 636 MB with a multi-stage build (uv and dev dependencies kept out of the runtime image) |
 
 ## Run it locally (free)
@@ -119,7 +122,9 @@ The cloud setup is written but has not been deployed, because no billing-enabled
 app/
   agent.py              # Workflow, agents, instructions, model + retry settings
   tools.py              # read-only kubectl tools and offline log tools
-  plugins.py            # ReadOnlyAndRedactionPlugin (runner-wide guard)
+  plugins.py            # ReadOnlyAndRedactionPlugin (kubectl argument checks + redaction)
+  tool_policy.py        # ToolPolicyPlugin: least-privilege allow list, default deny, audit log
+  tool_policy.yaml      # the policy itself
   redaction.py          # secret redaction
   schemas.py            # Pydantic schemas for findings and report
   report_formatter.py   # Markdown report
@@ -127,6 +132,7 @@ app/
   k8s_parser.py         # parser for kubectl describe/events text
   fast_api_app.py       # ADK web server, A2A routes
 mcp_server/             # MCP server, Dockerfile, Kubernetes manifest
+demos/policy_demo.py    # live demo: dangerous tools added, policy blocks them
 tests/unit|e2e|integration|eval
 deployment/terraform/
 sample_logs/            # offline incident bundle used in evals

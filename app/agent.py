@@ -27,6 +27,7 @@ from app.incident_memory import save_incident_to_memory
 from app.plugins import ReadOnlyAndRedactionPlugin
 from app.report_formatter import format_report
 from app.schemas import IncidentAnalysisReport, InvestigationFindings
+from app.tool_policy import ToolPolicyPlugin
 from app.tools import (
     get_deployment_history,
     get_nodes_info,
@@ -212,5 +213,7 @@ root_agent = Workflow(
 app = App(
     root_agent=root_agent,
     name="app",
-    plugins=[ReadOnlyAndRedactionPlugin()],
+    # Order matters: the least-privilege policy runs first, so a tool it denies
+    # never runs; then kubectl argument checks and secret redaction.
+    plugins=[ToolPolicyPlugin(), ReadOnlyAndRedactionPlugin()],
 )
