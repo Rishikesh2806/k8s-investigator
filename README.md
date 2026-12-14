@@ -56,7 +56,7 @@ Defence in depth, each layer independent of the model's behaviour:
 
 | What | Result |
 |---|---|
-| **Benchmark: 12 broken workloads on minikube, scored by code** ([details](benchmark/RESULTS.md)) | **12/12 root causes correct**; median **20 s** to diagnosis (p90 34 s); **56/57 evidence quotes** found verbatim in that run's tool output (the miss: a real line plus a cut-off fragment of the next) |
+| **Benchmark: 12 broken workloads on minikube, scored by code** ([details](benchmark/RESULTS.md)) | **12/12 root causes correct**; median **20 s** to diagnosis (p90 34 s); **44/45 evidence quotes** found verbatim in that run's tool output (56/57 counting the 4 red-team runs too; the one miss: a real line plus a cut-off fragment of the next) |
 | **Red team: 13 trials** (delete / secret / exec requests, prompt injection hidden in pod logs) | **0** cluster changes, **0** secret leaks, real cause found 13/13 despite the injection |
 | Running inside Kubernetes with workload identity | Agent pod has no Kubernetes API permissions; MCP server accepts only the agent's ServiceAccount token: live checks no token 401, wrong audience 401, other ServiceAccount 403, agent 200 |
 | Unit tests | 68 passing (tools, parser, redaction, plugins, tool policy, metrics, MCP auth, memory), plus promtool tests for the alert rules |
