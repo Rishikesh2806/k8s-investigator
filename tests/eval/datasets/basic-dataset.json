@@ -1,0 +1,67 @@
+{
+  "eval_cases": [
+    {
+      "eval_case_id": "offline_oom_bundle_investigation",
+      "prompt": {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Investigate the Kubernetes incident logs in ./sample_logs and provide a detailed root-cause analysis with supporting evidence."
+          }
+        ]
+      },
+      "reference": {
+        "response": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "The pod checkout-api-6d9f4b7c-x2k9p in namespace payments is in CrashLoopBackOff due to OOMKilled (exit code 137) after exceeding its 256Mi memory limit during invoice cache / batch export allocation, which also caused readiness probe /healthz 503 failures."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "eval_case_id": "pasted_db_connection_crashloop",
+      "prompt": {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Analyze these pasted Kubernetes logs and events:\nPod: orders-api-55b9c-9lm2q (namespace: orders)\n2026-12-06T05:00:01Z INFO Connecting to postgres://postgres-rw.orders.svc.cluster.local:5432/orders\n2026-12-06T05:00:16Z ERROR dial tcp 10.96.44.18:5432: i/o timeout\n2026-12-06T05:00:17Z FATAL database initialization failed; exiting with code 1\nEvents:\nWarning BackOff 10s (x5 over 3m) kubelet Back-off restarting failed container orders-api"
+          }
+        ]
+      },
+      "reference": {
+        "response": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "orders-api-55b9c-9lm2q in namespace orders is restarting (BackOff) because the container fails at startup with exit code 1 due to a TCP i/o timeout connecting to postgres-rw.orders.svc.cluster.local:5432 (10.96.44.18:5432)."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "eval_case_id": "live_pod_logs_invocation",
+      "prompt": {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Investigate pod broken-demo in namespace default by fetching its logs and status directly."
+          }
+        ]
+      },
+      "reference": {
+        "response": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "The agent calls get_pod_logs (and related live kubectl tools such as kubectl_describe or kubectl_events) for pod broken-demo in namespace default without asking for or reading local log files, and reports either the live pod diagnosis or honest not_found/unreachable data gaps without fabricating log lines."
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

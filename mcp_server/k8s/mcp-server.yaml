@@ -1,0 +1,126 @@
+# In-cluster MCP server for the k8s-investigator agent.
+#
+# Before applying, create the token Secret (the value never goes in this file):
+#   kubectl -n k8s-investigator create secret generic k8s-mcp-auth \
+#     --from-literal=token="$(gcloud secrets versions access latest --secret=k8s-mcp-token)"
+# and replace IMAGE below with the pushed image.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: k8s-investigator
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: k8s-mcp-server
+  namespace: k8s-investigator
+automountServiceAccountToken: true
+---
+# Read-only and matched to the tools' resource allowlist. Deliberately no
+# Secrets, pods/exec, pods/portforward, or any write verb.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: k8s-mcp-server-readonly
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/log, events, nodes, services, endpoints, namespaces,
+                persistentvolumeclaims, persistentvolumes, replicationcontrollers,
+                configmaps, serviceaccounts]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, statefulsets, daemonsets,
+                controllerrevisions]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies, ingresses]
+    verbs: [get, list, watch]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [metrics.k8s.io]
+    resources: [pods, nodes]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: k8s-mcp-server-readonly
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: k8s-mcp-server-readonly
+subjects:
+  - kind: ServiceAccount
+    name: k8s-mcp-server
+    namespace: k8s-investigator
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: k8s-mcp-server
+  namespace: k8s-investigator
+  labels: {app: k8s-mcp-server}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: k8s-mcp-server}
+  template:
+    metadata:
+      labels: {app: k8s-mcp-server}
+    spec:
+      serviceAccountName: k8s-mcp-server
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: server
+          image: IMAGE
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          env:
+            - name: MCP_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef: {name: k8s-mcp-auth, key: token}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            # kubectl writes its discovery cache under $HOME/.kube.
+            - {name: kube-cache, mountPath: /home/mcp/.kube}
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            periodSeconds: 20
+      volumes:
+        - name: kube-cache
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: k8s-mcp-server
+  namespace: k8s-investigator
+spec:
+  type: LoadBalancer
+  selector: {app: k8s-mcp-server}
+  ports:
+    - port: 80
+      targetPort: 8080

@@ -1,0 +1,133 @@
+# k8s-investigator
+
+An AI agent that investigates Kubernetes incidents the way an on-call engineer would: it queries the cluster (read-only), reads pod logs and events, compares deployment revisions, and writes a root-cause report where every claim is backed by a verbatim quote from a real command output.
+
+Built with Google's [Agent Development Kit (ADK) 2.x](https://adk.dev/) and Gemini, scaffolded with `agents-cli`.
+
+```
+"The nginx-broken deployment in the default namespace is not coming up. Investigate."
+
+-> Root cause (high confidence): Invalid container image tag nginx:doesnotexist-1.0
+   Evidence E3: kubectl get events ... "Failed to pull image "nginx:doesnotexist-1.0": ... not found"
+   Fix (changes the cluster; review first): kubectl set image deployment/nginx-broken nginx=<valid tag>
+   Verify (read-only): kubectl rollout status deployment/nginx-broken -n default
+   Seen before (from memory): same resource, same cause, confirmed by today's live evidence
+```
+
+## Architecture
+
+```mermaid
+flowchart LR
+    U[User / alert] --> I
+    subgraph Workflow[ADK Workflow]
+        I[investigator<br/>LlmAgent + tools] -->|InvestigationFindings JSON| A[analyst<br/>LlmAgent]
+        A -->|IncidentAnalysisReport JSON| F[format_report<br/>Markdown]
+    end
+    I -->|local mode| K[kubectl<br/>read-only allowlist]
+    I -->|K8S_MCP_URL set| M[MCP server in cluster<br/>bearer token + read-only RBAC]
+    K --> C[(Kubernetes)]
+    M --> C
+    I <-->|preload past incidents| MEM[(Memory<br/>Memory Bank / in-memory)]
+    A -->|save redacted summary| MEM
+```
+
+- **Two-stage pipeline.** The `investigator` only gathers evidence and outputs structured findings (Pydantic schema). The `analyst` only reasons over those findings and produces a structured report. A deterministic `format_report` step renders Markdown. Splitting "collect" from "conclude" keeps the analyst from inventing evidence.
+- **12 tools.** 8 live cluster tools (`kubectl_get`, `kubectl_describe`, `kubectl_events`, `kubectl_top`, `get_pod_logs`, `get_pod_events`, `get_deployment_history`, `get_nodes_info`) and 4 offline tools for pasted logs or local log bundles.
+- **MCP server** (`mcp_server/`). The same 8 live tools exposed over the Model Context Protocol (stateless streamable HTTP), so the agent can run outside the cluster without kubeconfig. It runs in the cluster under its own ServiceAccount.
+- **Memory across sessions.** After each conclusive investigation, a short redacted summary (request, resource, symptom, root cause, fix) is saved. Next time, matching past incidents are preloaded as a *hint*: the agent must still confirm with a live call, and memories are never quoted as evidence.
+
+## Safety: what stops the agent from breaking the cluster
+
+Defence in depth, each layer independent of the model's behaviour:
+
+| Layer | What it enforces |
+|---|---|
+| Tool code | `kubectl` runs only with read-only verbs (`get`, `describe`, `logs`, `top`, `events`, `rollout history`) and an allowlist of resource types. Secrets are not readable. |
+| Runner-wide plugin (`ReadOnlyAndRedactionPlugin`) | Re-validates the arguments of every kubectl tool call before it runs (resource allowlist, no shell metacharacters, no Secrets); redacts secrets (API keys, tokens, passwords, connection strings) from every tool result before the model sees it. |
+| Kubernetes RBAC (MCP mode) | The MCP server's ClusterRole has only `get/list/watch`, with no access to Secrets, no `exec`. Verified with `kubectl auth can-i`: secrets / create / delete / exec all `no`. |
+| MCP auth | Bearer token compared in constant time (`hmac.compare_digest`), minimum 32 characters; requests without it get `401`. |
+| Report | "Verify" commands are always read-only. Any mutating command is moved to a separate "Fix (changes the cluster; review before running)" line for a human to run. |
+| Grounding rules | Every evidence item needs the exact command that produced it, a verbatim quote and the timestamp from that output. Missing data is reported as a data gap, not guessed (e.g. exit code 137 alone is not reported as OOMKilled). |
+
+## Results
+
+| What | Result |
+|---|---|
+| Unit tests | 30 passing (tools, parser, redaction, plugin, MCP auth, memory) |
+| Live end-to-end tests (minikube) | 10 passing: 8 tool tests + 2 full-agent runs, which also check no mutating "Verify" commands, unshortened evidence sources and dated timeline rows |
+| Eval: basic set (3 cases: offline log bundle, pasted logs, live pod) | 3/3, response quality 5.0 / 5 (threshold 4.0) |
+| Eval: 10 synthesized incidents (Vertex AI judges incl. a custom `grounded_diagnosis` metric) | Used to measure instruction changes: the NetworkPolicy case went from 0.67 to 1.00 task success and the missing-deployment case from 0.40 to 1.00 tool-use quality; two regressions found, instructions refined |
+| Live investigations on minikube | Correct root cause for ImagePullBackOff (bad tag), CrashLoopBackOff (bad config) and failed rollouts, with real timestamps and exact command sources |
+| Container image | 726 MB to 636 MB with a multi-stage build (uv and dev dependencies kept out of the runtime image) |
+
+## Run it locally (free)
+
+Requirements: [uv](https://docs.astral.sh/uv/), Python 3.11, and for live investigations Docker + [minikube](https://minikube.sigs.k8s.io/) + kubectl.
+
+```bash
+uv sync
+cp .env.example .env
+# In .env: set GEMINI_API_KEY (free key from https://aistudio.google.com)
+# and optionally GEMINI_MODEL (default gemini-3.8-flash)
+
+minikube start
+uv run python -m tests.e2e.cluster up      # creates broken demo workloads
+
+agents-cli playground                       # web UI
+# or: agents-cli run "Why is the web deployment in k8s-investigator-e2e failing?"
+```
+
+The model retries with exponential backoff (8 attempts, 5 s up to 60 s) on 429/5xx, which free-tier keys hit often.
+
+### MCP mode
+
+```bash
+kubectl apply -f mcp_server/k8s/mcp-server.yaml   # after building the image and setting IMAGE
+# then in .env:
+# K8S_MCP_URL=http://<server address>
+# K8S_MCP_TOKEN=<same token as the k8s-mcp-auth Secret>
+```
+
+## Tests and evals
+
+```bash
+uv run pytest tests/unit                                  # no cluster, no model
+uv run pytest tests/e2e                                   # needs minikube; skipped otherwise
+agents-cli eval generate --dataset tests/eval/datasets/basic-dataset.json --concurrency 1
+agents-cli eval grade --traces artifacts/traces/<file>.json --config tests/eval/eval_config.yaml --qps 0.2
+```
+
+## Deployment (prepared, not yet run)
+
+The cloud setup is written but has not been deployed, because no billing-enabled Google Cloud account was available:
+
+- `agents-cli deploy` to Agent Runtime (dry run passes up to the billing check), with Memory Bank for persistent memory.
+- `deployment/terraform/`: infrastructure as code.
+- `mcp_server/k8s/mcp-server.yaml`: namespace, ServiceAccount, read-only ClusterRole, hardened Deployment (non-root, read-only filesystem, dropped capabilities), Service.
+
+## Known limitations
+
+- **Not deployed to the cloud yet** (see above). Memory Bank (persistent memory) is implemented but only the in-memory version has been exercised.
+- **MCP over plain HTTP.** The bearer token is not encrypted in transit through a public LoadBalancer. Production fix: TLS (Gateway + managed certificate) or keep the agent inside the cluster / on a private network.
+- **Redaction is pattern-based**, so an unusual secret format could slip through. RBAC denying Secrets is the main protection.
+- **Free-tier evals** use the same small model as agent and judge, which is a weaker check than the Vertex AI judges.
+- **In-memory memory** matches on words, not meaning, and does not deduplicate repeated incidents.
+
+## Project layout
+
+```
+app/
+  agent.py              # Workflow, agents, instructions, model + retry settings
+  tools.py              # read-only kubectl tools and offline log tools
+  plugins.py            # ReadOnlyAndRedactionPlugin (runner-wide guard)
+  redaction.py          # secret redaction
+  schemas.py            # Pydantic schemas for findings and report
+  report_formatter.py   # Markdown report
+  incident_memory.py    # what gets saved to memory
+  k8s_parser.py         # parser for kubectl describe/events text
+  fast_api_app.py       # ADK web server, A2A routes
+mcp_server/             # MCP server, Dockerfile, Kubernetes manifest
+tests/unit|e2e|integration|eval
+deployment/terraform/
+sample_logs/            # offline incident bundle used in evals
+```

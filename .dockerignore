@@ -1,0 +1,16 @@
+# Keep the build context small and secrets out of the image.
+.venv/
+.git/
+.env
+.env.*
+**/__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+artifacts/
+sample_logs/
+tests/
+deployment/
+.agents-cli-original/
+*.txt
+!requirements*.txt

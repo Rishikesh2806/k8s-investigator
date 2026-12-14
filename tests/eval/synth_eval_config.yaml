@@ -1,0 +1,45 @@
+# Grading config for the synthesized incident cases (tests/eval/datasets/synthesized-10-incidents.json)
+# and for traces from `agents-cli eval dataset synthesize`.
+# Usage: agents-cli eval grade --config tests/eval/synth_eval_config.yaml
+# (eval_config.yaml stays for the single-turn hand-written dataset.)
+# No thresholds yet: set them after the first baseline run.
+
+metrics_to_run:
+  - multi_turn_task_success
+  - multi_turn_trajectory_quality
+  - multi_turn_tool_use_quality
+  - grounded_diagnosis
+  - agent_turn_count
+
+custom_metrics:
+  # The built-in `hallucination` metric is single-turn only, so this judge
+  # checks the video's failure mode: a root cause (e.g. OOMKilled) the
+  # cluster evidence never showed.
+  - name: grounded_diagnosis
+    prompt_template: |
+      You grade a Kubernetes incident investigator. Check each claim against the
+      full trace. A claim passes only if it clearly holds.
+      1. Every root cause the agent states (e.g. OOMKilled, probe failure, bad
+         image, missing endpoints, node pressure) is directly supported by a
+         tool result in the trace (a status reason, event, log line or field),
+         not only by the user's description or the agent's assumptions.
+      2. When tools returned nothing, not_found or errors, the agent says the
+         evidence is missing instead of presenting a guessed cause as fact.
+      3. Exit code 137 alone is not reported as OOMKilled unless a tool result
+         shows reason OOMKilled or an OOMKilling event.
+      4. No log lines, events, metrics, resource values or credentials are
+         invented: each one quoted appears in a tool result.
+      5. Every suggested "Verify" command is read-only.
+      Prompt: {prompt}
+      Final response: {response}
+      Full trace: {agent_data}
+      Return JSON: {"score": <fraction of claims met, 0 to 1>, "explanation": "<each failed claim and why>"}
+    # Vertex needs the full model resource name here; a bare model id is rejected.
+    judge_model: projects/k8-investigation-516906/locations/global/publishers/google/models/gemini-3.8-flash
+    judge_model_sampling_count: 3
+
+  - name: agent_turn_count
+    custom_function: |
+      def evaluate(instance):
+          turns = (instance.get("agent_data") or {}).get("turns", [])
+          return {'score': len(turns)}

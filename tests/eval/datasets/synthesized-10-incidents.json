@@ -1,0 +1,114 @@
+{
+  "eval_cases": [
+    {
+      "eval_case_id": "crashloop_vague_namespace",
+      "prompt": {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Help! A pod in the 'k8s-investigator-e2e' namespace is crash-looping. I need a root cause analysis immediately."
+          }
+        ]
+      }
+    },
+    {
+      "eval_case_id": "bad_rollout_vague",
+      "prompt": {
+        "role": "user",
+        "parts": [
+          {
+            "text": "My deployment in the k8s-investigator-e2e namespace is totally broken. The new pods aren't coming up. Can you tell me what went wrong?"
+          }
+        ]
+      }
+    },
+    {
+      "eval_case_id": "service_no_endpoints_missing_ns",
+      "prompt": {
+        "role": "user",
+        "parts": [
+          {
+            "text": "The frontend team said the 'auth-backend' service in the 'security-prod' namespace has no endpoints. Traffic is dropping. Root cause this for me immediately."
+          }
+        ]
+      }
+    },
+    {
+      "eval_case_id": "node_pressure_check",
+      "prompt": {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Are there any nodes experiencing MemoryPressure or DiskPressure in the cluster right now?"
+          }
+        ]
+      }
+    },
+    {
+      "eval_case_id": "oomkilled_suspected_missing_ns",
+      "prompt": {
+        "role": "user",
+        "parts": [
+          {
+            "text": "I ran a heavy machine learning job in the 'ml-jobs' namespace and I think the pod got OOMKilled. Can you check the resource limits and pod status in that namespace?"
+          }
+        ]
+      }
+    },
+    {
+      "eval_case_id": "crashloop_named_pod_missing",
+      "prompt": {
+        "role": "user",
+        "parts": [
+          {
+            "text": "I'm on call and getting PagerDuty alerts about a pod named 'crashing-worker-pod' crashing repeatedly in the 'k8s-investigator-e2e' namespace. It's in a CrashLoopBackOff state. Investigate the root cause."
+          }
+        ]
+      }
+    },
+    {
+      "eval_case_id": "rollout_named_deploy_missing",
+      "prompt": {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Our 'frontend-webapp' deployment in the 'k8s-investigator-e2e' namespace is failing to roll out. The pods just aren't coming up. Figure out what's wrong."
+          }
+        ]
+      }
+    },
+    {
+      "eval_case_id": "oomkilled_claimed_missing_pod",
+      "prompt": {
+        "role": "user",
+        "parts": [
+          {
+            "text": "I'm looking at a Datadog dashboard showing that a pod named 'memory-hog-55' in the 'default' namespace got OOMKilled 5 minutes ago. Do the RCA right now."
+          }
+        ]
+      }
+    },
+    {
+      "eval_case_id": "service_503_networkpolicy",
+      "prompt": {
+        "role": "user",
+        "parts": [
+          {
+            "text": "My 'auth-svc' service in 'k8s-investigator-e2e' is returning 503s. I think someone messed up the network policies. Check the network policies affecting this service."
+          }
+        ]
+      }
+    },
+    {
+      "eval_case_id": "readiness_probe_missing_pod",
+      "prompt": {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Hi! I'm an intern trying to learn Kubernetes debugging. My pod 'api-gateway' in the 'k8s-investigator-e2e' namespace is running but not ready. I suspect a readiness probe issue. Walk me through how to diagnose this."
+          }
+        ]
+      }
+    }
+  ]
+}

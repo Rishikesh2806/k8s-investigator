@@ -1,0 +1,66 @@
+# Progress Checkpoint — `k8s-investigator`
+
+**Status**: Local prototype complete and verified (unit tests, smoke run, and `agents-cli eval run` passing).
+
+## Completed
+- Approved specification saved in `.agents-cli-spec.md`.
+- Scaffolded `adk_python` project in the project directory with `agents-cli-manifest.yaml` and `.venv` installed (`google-adk==2.16.0`).
+- Implemented ADK 2.x `Workflow` (`START -> investigator -> analyst -> format_report`) in `app/agent.py`.
+- Implemented offline log/artifact tools and strictly read-only `kubectl` tools in `app/tools.py`, K8s artifact parser in `app/k8s_parser.py`, secret redaction in `app/redaction.py`, runner-wide `ReadOnlyAndRedactionPlugin` in `app/plugins.py`, Pydantic schemas in `app/schemas.py`, and Markdown report formatter in `app/report_formatter.py`.
+- Added sample multi-source incident bundle in `sample_logs/`.
+- Verified:
+  - `uv run pytest tests/unit -v`: 7 passed, 0 failed.
+  - `uv run python -c "import app.fast_api_app; print('fast_api_app OK')"`: passed.
+  - `agents-cli run "Investigate the Kubernetes incident logs in ./sample_logs..."`: passed.
+  - `agents-cli eval run`: 2/2 cases passed (`mean_score: 5.0000 >= 4.00`).
+
+## Pending / Next When Resuming
+- Test live read-only cluster queries once `kubectl` is installed on `PATH` and `kubeconfig` is connected.
+- Expand `tests/eval/datasets/basic-dataset.json` with additional real-world incident cases if desired.
+- Optional: initialize git repository (`git init`) or add a cloud deployment target (`agents-cli scaffold enhance` / `google-agents-cli-deploy`).
+
+## 2026-12-08: pod events, deployment history, live e2e tests
+- Added `get_pod_events` (events for one pod) and `get_deployment_history` (`kubectl rollout history` + per-revision ReplicaSet/image table) in `app/tools.py`, wired into `investigator` with instructions on when to use them.
+- `get_pod_logs` now returns `error_type: "not_started"` (not `unreachable`) when the container never started, pointing the agent to `get_pod_events`.
+- Added live e2e suite in `tests/e2e/` (needs `minikube start`; skipped if no cluster). `uv run python -m tests.e2e.cluster up|down` creates/removes the scenarios in namespace `k8s-investigator-e2e` for manual runs.
+- Verified: lint clean; `tests/unit` 10 passed; `tests/e2e` 10 passed (8 tool, 2 full-agent); `tests/integration` 4 passed (run with `uv run --env-file .env pytest tests/integration`).
+- Not run: `agents-cli eval run`.
+- Follow-up fix: `kubectl logs --previous` exits 0 with "unable to retrieve container logs ..." once the kubelet has removed the older container (it keeps only the newest dead one); `get_pod_logs` now returns `not_found` for this instead of a fake success. The investigator now fetches current logs first and uses `previous=True` only if they don't show the failure. `tests/e2e` 10 passed, `tests/unit` 11 passed.
+
+## 2026-12-09: report quality fixes
+- "Verify" lines are always read-only: new `RemediationStep.fix_command`, and `format_report` moves any mutating kubectl/helm command out of `verification_command` into a "Fix (changes the cluster)" line.
+- `get_pod_events` returns absolute `FIRST_SEEN`/`LAST_SEEN` timestamps; investigator/analyst instructed to use exact tool `command` strings as evidence sources and real timestamps in the timeline.
+- e2e agent tests now also check: no mutating Verify commands, unshortened event sources, at least half of timeline rows dated.
+- Verified: lint clean; `tests/unit` 14 passed; `tests/e2e` 10 passed.
+- Analyst now never invents config values/credentials (uses placeholders and Secret/ConfigMap refs) and targets the pod's owning controller, or "update manifest and recreate" for standalone pods; e2e checks for `[REDACTED` and in-place pod edits in remediation. `tests/e2e` 10 passed.
+
+## 2026-12-11: eval baseline, eval compare, deployment prep
+- Eval lecture: added `get_nodes_info`; eval set `tests/eval/datasets/synthesized-10-incidents.json` graded with `tests/eval/synth_eval_config.yaml` (includes `grounded_diagnosis` judge).
+- Changes measured: NetworkPolicies added to the kubectl allowlist (`networkpolicy`/`networkpolicies`/`netpol`); investigator rule 0 "confirm the target exists first" plus a connectivity/NetworkPolicy step.
+- Compare (baseline regrade `artifacts/compare/baseline/` vs `artifacts/compare/candidate/`): networkpolicy case task 0.67->1.00, missing-deployment case tool 0.40->1.00; regressions on `crashloop_named_pod_missing` and `oomkilled_claimed_missing_pod`. Rule 0 then refined (check events for missing pods, investigate an obvious matching pod). Round 2 NOT run: billing disabled on the GCP project (403).
+- Dockerfile is now multi-stage (uv and dev deps out of the runtime image) + `.dockerignore`: 726 MB -> 636 MB, both images verified to serve `/list-apps`. pyarrow (166 MB) comes from the unused `google-adk[bigquery-analytics]` extra.
+- Deployment target set to `agent_runtime` (`scaffold enhance`); `agents-cli deploy --dry-run` passes except the billing 403. Nothing deployed yet.
+- Next: fix billing, rerun eval round 2, then deploy Agent Runtime -> Cloud Run (VPC/NAT/CIDR allowlist) -> GKE (Terraform, Workload Identity; add kubectl + read-only RBAC so the agent can investigate its own cluster).
+
+## 2026-12-13: MCP server + Memory Bank (lecture day 6), code done, cloud blocked
+- Decisions: full cloud then teardown (Agent Runtime + small zonal GKE); MCP via public LB + bearer token (Secret Manager -> agent env `K8S_MCP_TOKEN`, K8s Secret `k8s-mcp-auth` -> server); observability = basic (Trace + Logging). Dropped `bigquery-analytics` extra (pyarrow gone), added `mcp` extra.
+- `mcp_server/`: MCPServer (mcp 2.x) exposing the 8 live read-only tools, stateless JSON streamable HTTP, `BearerTokenMiddleware` (hmac compare, token >= 32 chars, `/healthz` open); `Dockerfile` (kubectl with sha256 check, no ADK); `k8s/mcp-server.yaml` (namespace, SA, read-only ClusterRole without secrets/exec, hardened Deployment, LoadBalancer Service; image placeholder `IMAGE`).
+- Agent: `K8S_MCP_URL` set -> `McpToolset` (same tool names, so plugin + instructions apply), else local kubectl. `PreloadMemoryTool` on investigator; memory is a hint, always one live check; new `related_past_incidents` field rendered as "Seen Before (from memory)".
+- `app/incident_memory.py`: analyst `after_agent_callback` saves only a redacted summary (request + resource/symptom/root cause/fix), skips inconclusive, never fails the run. `services.get_memory_service()` (Memory Bank from `GOOGLE_CLOUD_AGENT_ENGINE_ID` or `MEMORY_AGENT_ENGINE_ID`, else in-memory) wired into ADK web, A2A runner and AdkApp.
+- Verified: lint clean; `tests/unit` 30 passed (new: MCP auth/tool list, memory save, tool selection). MCP server in minikube: no-token 401, nodes/pods via SA, `auth can-i` secrets/create/delete/exec = no.
+- NOT verified: any LLM run (scratchpad two-session script ready) -- BLOCKER: the linked billing account is closed; Vertex returns BILLING_DISABLED.
+- Left running locally: minikube with `k8s-investigator` ns (MCP server) and `nginx-broken` deployment in default.
+- Next: reopen billing -> local two-session run -> eval (add memory-recall case) -> approval -> enable APIs, GKE zonal 1 node, push image to Artifact Registry, Secret Manager token, apply manifests -> deploy with `--secrets K8S_MCP_TOKEN=k8s-mcp-token --env-vars K8S_MCP_URL=http://<LB-IP>` -> console test -> teardown.
+- Known limitation to state in README: LB is plain HTTP, so the bearer token crosses the internet unencrypted; production fix = TLS (Gateway + managed cert) or internal LB + PSC.
+
+## 2026-12-14: free AI Studio plan, first live LLM runs, memory fix
+- No billing-enabled account, so no billed cloud work. `.env` now uses `GEMINI_API_KEY` (AI Studio free tier); the Vertex lines are commented out.
+- `GEMINI_MODEL` env var overrides the model (default `gemini-3.8-flash`), also for the local eval judge. Model retries are now 8 attempts with backoff from 5 s up to 60 s on 429/500/502/503/504 (were 3 quick attempts).
+- Free-tier limits found: `gemini-3.8-flash` allows only 20 requests/day (one investigation uses about 6-25), and the 3.5-3.7 Flash models often return 503 overloaded. `gemini-3.5-flash-lite` and `gemini-3.1-flash-lite` answered reliably.
+- Live two-session runs on minikube (`gemini-3.5-flash-lite`, local kubectl): correct root cause (`nginx:doesnotexist-1.0`, ImagePullBackOff) with verbatim evidence and real timestamps; memory recall shown in 2 of 3 runs (once the lite model ignored the preloaded memory).
+- Bug fixed: memory saved the analyst's node input (findings JSON with commands and log quotes) as the "user request", because in the workflow `user_content` is the node input. `_user_request_text` now takes the latest user event without a workflow node path. Unit test updated; verified live. `tests/unit` 30 passed, lint clean.
+- Not run yet: eval round 2. The `synth_eval_config.yaml` multi_turn_* metrics and Vertex `judge_model` need Vertex (billing); `eval_config.yaml` (local judge) works on AI Studio.
+- Bug fixed: `app/__init__.py` imports the agent before `fast_api_app` ran `load_dotenv()`, so the ADK server (and `agents-cli eval`) ignored `.env` values read at import time (`GEMINI_MODEL`, and `K8S_MCP_URL` before today). `.env` is now loaded at the top of `app/__init__.py` (existing env vars still win; `.env` stays out of the image via `.dockerignore`).
+- Eval round 2 (AI Studio, `gemini-3.5-flash-lite` as agent and judge): `agents-cli eval generate --concurrency 1` then `eval grade --traces artifacts/traces/traces_20261214_172806.json --config tests/eval/eval_config.yaml --qps 0.2` -> 3/3 cases, custom_response_quality 5.00 (threshold 4). Results in `artifacts/grade_results_aistudio/`. Old traces backed up to `artifacts/traces_before_2026-12-14/`.
+- Free-tier eval tips: run cases one at a time; pass `--traces <file>` to grade (otherwise it grades every file in `artifacts/traces/`); keep `--qps` low.
+- Caveat: the same lite model grades its own answers, which is weaker than the earlier Vertex judge; the 10-case synthesized eval (`synth_eval_config.yaml`) still needs Vertex.

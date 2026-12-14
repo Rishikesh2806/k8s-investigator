@@ -1,0 +1,5 @@
+NAMESPACE   LAST SEEN   TYPE      REASON      OBJECT                                 MESSAGE
+payments    8m          Normal    Scheduled   pod/checkout-api-6d9f4b7c-x2k9p        Successfully assigned payments/checkout-api-6d9f4b7c-x2k9p to gke-prod-pool-1-8a2b
+payments    2m          Warning   OOMKilling  node/gke-prod-pool-1-8a2b              Memory cgroup out of memory: Killed process 42 (checkout-api)
+payments    1m          Warning   Unhealthy   pod/checkout-api-6d9f4b7c-x2k9p        Readiness probe failed: HTTP probe failed with statuscode: 503
+payments    30s         Warning   BackOff     pod/checkout-api-6d9f4b7c-x2k9p        Back-off restarting failed container checkout-api

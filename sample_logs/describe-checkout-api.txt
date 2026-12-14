@@ -1,0 +1,29 @@
+Name:             checkout-api-6d9f4b7c-x2k9p
+Namespace:        payments
+Node:             gke-prod-pool-1-8a2b/10.128.0.14
+Status:           Running
+Containers:
+  checkout-api:
+    Image:          us-docker.pkg.dev/payments/app/checkout-api:v2.14.0
+    State:          Waiting
+      Reason:       CrashLoopBackOff
+    Last State:     Terminated
+      Reason:       OOMKilled
+      Exit Code:    137
+      Started:      Sun, 06 Dec 2026 06:10:00 +0000
+      Finished:     Sun, 06 Dec 2026 06:14:48 +0000
+    Ready:          False
+    Restart Count:  4
+    Limits:
+      cpu:     500m
+      memory:  256Mi
+    Requests:
+      cpu:     250m
+      memory:  128Mi
+    Readiness:      http-get http://:8080/healthz delay=5s timeout=2s period=5s #success=1 #failure=3
+Events:
+  Type     Reason     Age                From               Message
+  ----     ------     ----               ----               -------
+  Warning  OOMKilling 2m (x4 over 8m)    kubelet            Memory cgroup out of memory: Killed process 42 (checkout-api) total-vm:312400kB, anon-rss:261800kB
+  Warning  Unhealthy  1m (x6 over 5m)    kubelet            Readiness probe failed: HTTP probe failed with statuscode: 503
+  Warning  BackOff    30s (x9 over 4m)   kubelet            Back-off restarting failed container checkout-api in pod checkout-api-6d9f4b7c-x2k9p_payments
