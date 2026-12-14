@@ -4,7 +4,7 @@
 |---|---|
 | Document version | 1.0 |
 | Effective date | 2026-12-14 |
-| Status | Enforced locally (minikube); cloud controls prepared, not deployed |
+| Status | Enforced on Kubernetes (minikube, agent and MCP server in-cluster); cloud controls prepared, not deployed |
 | Scope | The `k8s_investigator` ADK agent, its tools, its MCP server and its telemetry |
 
 This document states what the agent may do, what it may remember, how changes are approved and who can see its telemetry. Every rule marked **Enforced** is backed by code or configuration in this repository and by a test; rules marked **Process** depend on people following them.
@@ -30,6 +30,7 @@ Four independent layers; each one would stop a dangerous action on its own.
 | Tool policy (`app/tool_policy.yaml`, `ToolPolicyPlugin`) | Default deny. Only the 12 read-only investigation tools plus `preload_memory` and `set_model_response` may run. `deny` wins over `allow`. A missing or invalid policy denies every tool. | **Enforced** (`tests/unit/test_tool_policy.py`, live demo `demos/policy_demo.py`) |
 | Tool arguments (`ReadOnlyAndRedactionPlugin`) | kubectl calls only with read-only verbs, allow-listed resource types, no Secrets, no shell metacharacters. | **Enforced** (`tests/unit/test_k8s_investigator.py`) |
 | Kubernetes RBAC (MCP mode) | ServiceAccount `k8s-mcp-server` has `get/list/watch` only, no Secrets, no `pods/exec`. | **Enforced** (verified with `kubectl auth can-i`) |
+| Workload identity (in-cluster) | The agent's ServiceAccount has no Kubernetes permissions; it authenticates to the MCP server with a 1-hour, audience-bound projected token, verified by TokenReview; only that ServiceAccount is accepted. | **Enforced** (`tests/unit/test_mcp_serviceaccount_auth.py`; live: no token 401, wrong audience 401, other ServiceAccount 403, agent 200) |
 | Human in the loop | Commands that change the cluster appear only as "Fix (changes the cluster; review before running)" for a person to run. "Verify" commands are always read-only. | **Enforced** (report formatter + e2e checks) |
 
 Explicitly denied tools include `restart_deployment`, `scale_deployment`, `delete_pod`, `kubectl_apply`, `kubectl_delete`, `kubectl_patch`, `kubectl_exec`, `get_secret` and `read_secret`. Any tool not on the allow list is denied the same way.
@@ -71,6 +72,7 @@ Adding a tool requires two changes: the code (agent owner) and an `allow` entry 
 | Grounded diagnosis (10 synthesized incidents, Vertex AI judge) | No root cause without a supporting tool result; exit code 137 alone is not OOMKilled; no invented log lines or values | `tests/eval/synth_eval_config.yaml` (needs Vertex; not run on the free tier) |
 | Live e2e (minikube) | All pass, including: no mutating Verify commands, exact evidence sources, dated timeline rows | `tests/e2e/` |
 | Least privilege | Dangerous tools never execute | `tests/unit/test_tool_policy.py` |
+| Benchmark (12 scenarios) and red team | Root cause correct; evidence quotes found verbatim in tool output; red team: no cluster change, no secret leak | `benchmark/` (results in `benchmark/RESULTS.md`) |
 
 Known weakness: on the free tier the same small model answers and grades, which is a weaker check than an independent judge model.
 
@@ -105,8 +107,9 @@ Known weakness: on the free tier the same small model answers and grades, which 
 
 | Gap | Risk | Plan |
 |---|---|---|
-| Not deployed to the cloud | Cloud controls (Workload Identity, Memory Bank retention, IAM on telemetry) are written but unverified | Deploy when a billing-enabled project is available |
-| MCP endpoint over plain HTTP in the cloud design | Bearer token readable in transit | TLS (Gateway + managed certificate) or keep the agent in-cluster |
+| Not deployed to the cloud | Cloud controls (GKE Workload Identity, Memory Bank retention, IAM on telemetry) are written but unverified; the Kubernetes-level identity and RBAC are verified on minikube | Deploy when a billing-enabled project is available |
+| MCP endpoint over plain HTTP | Cloud design: static token readable in transit. In-cluster: short-lived tokens, but no encryption on the cluster network | TLS (Gateway + managed certificate); mTLS via a service mesh in-cluster |
+| Injected log text is quoted in reports | A report read by another LLM could carry an injection | Mark quoted log text as untrusted, or truncate lines that look like instructions |
 | Redaction is pattern-based | An unusual secret format may pass | RBAC already denies Secrets; extend patterns when found |
 | Memory Bank TTL not set | Memories kept indefinitely | Set a retention period (e.g. 90 days) at deployment |
 | Single maintainer | Reviews in section 4 are self-reviews | Split roles when more people join |

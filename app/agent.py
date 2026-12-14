@@ -129,6 +129,19 @@ OFFLINE_ARTIFACT_TOOLS = [
 ]
 
 
+def _mcp_token() -> str:
+    """Credential for the MCP server, read on every call.
+
+    In the cluster: the pod's projected ServiceAccount token
+    (K8S_MCP_TOKEN_FILE). The kubelet rotates the file, so it is read each time.
+    Outside the cluster (Agent Runtime): the shared token K8S_MCP_TOKEN.
+    """
+    if token_file := os.environ.get("K8S_MCP_TOKEN_FILE"):
+        with open(token_file, encoding="utf-8") as f:
+            return f.read().strip()
+    return os.environ.get("K8S_MCP_TOKEN", "")
+
+
 def _live_cluster_tools() -> list:
     """Live cluster tools: remote over MCP when K8S_MCP_URL is set, else local kubectl.
 
@@ -141,22 +154,21 @@ def _live_cluster_tools() -> list:
     if not mcp_url:
         return LIVE_CLUSTER_TOOLS
 
-    from google.adk.tools.mcp_tool import McpToolset
     from google.adk.tools.mcp_tool.mcp_session_manager import (
         StreamableHTTPConnectionParams,
     )
 
+    from app.mcp_tools import ResilientMcpToolset
+
     return [
-        McpToolset(
+        ResilientMcpToolset(
+            fallback_tools=LIVE_CLUSTER_TOOLS,
             connection_params=StreamableHTTPConnectionParams(
                 url=f"{mcp_url}/mcp", timeout=30
             ),
             tool_filter=[tool.__name__ for tool in LIVE_CLUSTER_TOOLS],
-            # Read on each call, so a rotated secret is picked up on redeploy
-            # without code changes. The token reaches the env from Secret Manager.
-            header_provider=lambda _ctx: {
-                "Authorization": f"Bearer {os.environ.get('K8S_MCP_TOKEN', '')}"
-            },
+            # Read on each call, so rotated credentials are picked up.
+            header_provider=lambda _ctx: {"Authorization": f"Bearer {_mcp_token()}"},
         )
     ]
 

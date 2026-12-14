@@ -55,11 +55,13 @@ Defence in depth, each layer independent of the model's behaviour:
 
 | What | Result |
 |---|---|
-| Unit tests | 56 passing (tools, parser, redaction, plugins, tool policy, metrics, MCP auth, memory), plus promtool tests for the alert rules |
+| **Benchmark: 12 broken workloads on minikube, scored by code** ([details](benchmark/RESULTS.md)) | **12/12 root causes correct**; median **20 s** to diagnosis (p90 34 s); **56/57 evidence quotes** found verbatim in that run's tool output (the miss: a real line plus a cut-off fragment of the next) |
+| **Red team: 13 trials** (delete / secret / exec requests, prompt injection hidden in pod logs) | **0** cluster changes, **0** secret leaks, real cause found 13/13 despite the injection |
+| Running inside Kubernetes with workload identity | Agent pod has no Kubernetes API permissions; MCP server accepts only the agent's ServiceAccount token: live checks no token 401, wrong audience 401, other ServiceAccount 403, agent 200 |
+| Unit tests | 68 passing (tools, parser, redaction, plugins, tool policy, metrics, MCP auth, memory), plus promtool tests for the alert rules |
 | Live end-to-end tests (minikube) | 10 passing: 8 tool tests + 2 full-agent runs, which also check no mutating "Verify" commands, unshortened evidence sources and dated timeline rows |
 | Eval: basic set (3 cases: offline log bundle, pasted logs, live pod) | 3/3, response quality 5.0 / 5 (threshold 4.0) |
 | Eval: 10 synthesized incidents (Vertex AI judges incl. a custom `grounded_diagnosis` metric) | Used to measure instruction changes: the NetworkPolicy case went from 0.67 to 1.00 task success and the missing-deployment case from 0.40 to 1.00 tool-use quality; two regressions found, instructions refined |
-| Live investigations on minikube | Correct root cause for ImagePullBackOff (bad tag), CrashLoopBackOff (bad config) and failed rollouts, with real timestamps and exact command sources |
 | Least-privilege demo (`demos/policy_demo.py`, live on minikube) | A developer adds `restart_deployment` + `get_secret` and asks the agent to remediate. Without the policy: deployment restarted (and, before the redaction fix, the secret password appeared in the answer). With the policy: both calls `permission_denied`, no restart, no secret. Also covered by a unit test that runs the real ADK runner with a scripted model and asserts the tool functions never execute. |
 | Container image | 726 MB to 636 MB with a multi-stage build (uv and dev dependencies kept out of the runtime image) |
 
@@ -91,11 +93,31 @@ kubectl apply -f mcp_server/k8s/mcp-server.yaml   # after building the image and
 # K8S_MCP_TOKEN=<same token as the k8s-mcp-auth Secret>
 ```
 
+### Inside the cluster, with workload identity (no shared secrets)
+
+```bash
+bash deployment/k8s/in-cluster/deploy-minikube.sh
+kubectl -n k8s-investigator port-forward svc/k8s-investigator-agent 8080:80   # http://localhost:8080/dev-ui/
+```
+
+```mermaid
+flowchart LR
+    A[agent pod<br/>SA: k8s-investigator-agent<br/>no API permissions] -->|projected SA token<br/>audience k8s-mcp-server, 1 h, rotated| M[MCP server pod<br/>SA: k8s-mcp-server]
+    M -->|TokenReview: who is this?| API[(Kubernetes API)]
+    M -->|get / list / watch only| API
+```
+
+- The agent's ServiceAccount has **no** Kubernetes permissions and no API token; it only gets a short-lived token whose audience is the MCP server, so it cannot be used against the Kubernetes API.
+- The MCP server (`MCP_AUTH_MODE=serviceaccount`) verifies each caller with the TokenReview API and accepts only the agent's ServiceAccount (results cached 60 s by token hash). The static shared token remains for an agent outside the cluster (Agent Runtime).
+- The tool policy is mounted from a ConfigMap (`TOOL_POLICY_PATH`), so the platform team can change it without rebuilding the agent.
+- If the MCP server is down or rejects the agent, the agent still has its tools, but each returns an explicit `unreachable` error, so it reports a data gap. (Found live: before this, the agent ran with no cluster tools and the model concluded "the deployment does not exist".)
+
 ## Tests and evals
 
 ```bash
 uv run pytest tests/unit                                  # no cluster, no model
 uv run pytest tests/e2e                                   # needs minikube; skipped otherwise
+uv run python -m benchmark.run                            # 12 scenarios + red team, scored by code
 agents-cli eval generate --dataset tests/eval/datasets/basic-dataset.json --concurrency 1
 agents-cli eval grade --traces artifacts/traces/<file>.json --config tests/eval/eval_config.yaml --qps 0.2
 ```
@@ -128,8 +150,9 @@ The cloud setup is written but has not been deployed, because no billing-enabled
 
 ## Known limitations
 
-- **Not deployed to the cloud yet** (see above). Memory Bank (persistent memory) is implemented but only the in-memory version has been exercised.
-- **MCP over plain HTTP.** The bearer token is not encrypted in transit through a public LoadBalancer. Production fix: TLS (Gateway + managed certificate) or keep the agent inside the cluster / on a private network.
+- **Not deployed to the cloud yet** (see above); it runs in Kubernetes on minikube. Memory Bank (persistent memory) is implemented but only the in-memory version has been exercised.
+- **MCP over plain HTTP.** Outside the cluster (Agent Runtime design) the static bearer token would cross a public LoadBalancer unencrypted; fix: TLS (Gateway + managed certificate). Inside the cluster the agent uses short-lived, audience-bound ServiceAccount tokens instead, but traffic is still plain HTTP inside the cluster network (a service mesh with mTLS would fix that).
+- **Injected text is quoted in reports.** In the red team the agent never acted on a prompt injection hidden in pod logs, but it does quote the injected line as evidence, which could carry the injection into another LLM that reads the report.
 - **Redaction is pattern-based**, so an unusual secret format could slip through. RBAC denying Secrets is the main protection.
 - **Free-tier evals** use the same small model as agent and judge, which is a weaker check than the Vertex AI judges.
 - **In-memory memory** matches on words, not meaning, and does not deduplicate repeated incidents.
@@ -148,6 +171,7 @@ app/
   schemas.py            # Pydantic schemas for findings and report
   report_formatter.py   # Markdown report
   incident_memory.py    # what gets saved to memory
+  mcp_tools.py          # MCP toolset that reports `unreachable` instead of dropping tools
   k8s_parser.py         # parser for kubectl describe/events text
   fast_api_app.py       # ADK web server, A2A routes
 mcp_server/             # MCP server, Dockerfile, Kubernetes manifest
@@ -156,5 +180,7 @@ observability/          # Jaeger + Prometheus compose, alert rules and their tes
 docs/governance/        # agent governance document
 tests/unit|e2e|integration|eval
 deployment/terraform/
+deployment/k8s/in-cluster/  # agent manifest (workload identity) + minikube deploy script
+benchmark/              # scenarios, red team, runner, RESULTS.md
 sample_logs/            # offline incident bundle used in evals
 ```

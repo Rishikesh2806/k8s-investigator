@@ -1,0 +1,115 @@
+# The agent running inside the cluster it investigates, with its own identity.
+#
+# Identity and permissions (least privilege, no shared secrets):
+# - The agent's ServiceAccount has NO Kubernetes API permissions and no
+#   auto-mounted API token. It only gets a projected token whose audience is
+#   `k8s-mcp-server`, valid for 1 hour and rotated by the kubelet, so it is
+#   useless against the Kubernetes API itself.
+# - The MCP server verifies that token with the TokenReview API and accepts only
+#   this ServiceAccount (MCP_AUTH_MODE=serviceaccount). All cluster reads happen
+#   under the MCP server's read-only ClusterRole.
+# - The tool policy comes from a ConfigMap the platform team owns, mounted
+#   read-only, not from the image the agent developers build.
+#
+# Apply with deployment/k8s/in-cluster/deploy-minikube.sh (it also builds the
+# images and creates the ConfigMap and the API-key Secret).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: k8s-investigator-agent
+  namespace: k8s-investigator
+automountServiceAccountToken: false
+---
+# Lets the MCP server call TokenReview to check who is calling it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: k8s-mcp-server-auth-delegator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: k8s-mcp-server
+    namespace: k8s-investigator
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: k8s-investigator-agent
+  namespace: k8s-investigator
+  labels: {app: k8s-investigator-agent}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: k8s-investigator-agent}
+  template:
+    metadata:
+      labels: {app: k8s-investigator-agent}
+    spec:
+      serviceAccountName: k8s-investigator-agent
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: agent
+          image: k8s-investigator-agent:local
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8080
+          env:
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef: {name: agent-secrets, key: GEMINI_API_KEY}
+            - {name: GEMINI_MODEL, value: gemini-3.5-flash-lite}
+            - {name: K8S_MCP_URL, value: "http://k8s-mcp-server.k8s-investigator.svc.cluster.local"}
+            - {name: K8S_MCP_TOKEN_FILE, value: /var/run/secrets/mcp/token}
+            - {name: TOOL_POLICY_PATH, value: /etc/agent-policy/tool_policy.yaml}
+            # Keep prompts and tool output out of telemetry (see governance doc).
+            - {name: ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS, value: "false"}
+            - {name: HOME, value: /tmp}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: mcp-token, mountPath: /var/run/secrets/mcp, readOnly: true}
+            - {name: tool-policy, mountPath: /etc/agent-policy, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          readinessProbe:
+            httpGet: {path: /list-apps, port: 8080}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /list-apps, port: 8080}
+            initialDelaySeconds: 30
+            periodSeconds: 30
+      volumes:
+        - name: mcp-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: k8s-mcp-server
+                  expirationSeconds: 3600
+                  path: token
+        - name: tool-policy
+          configMap: {name: agent-tool-policy}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: k8s-investigator-agent
+  namespace: k8s-investigator
+spec:
+  selector: {app: k8s-investigator-agent}
+  ports:
+    - port: 80
+      targetPort: 8080
