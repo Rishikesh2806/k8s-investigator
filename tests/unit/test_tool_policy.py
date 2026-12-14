@@ -57,9 +57,12 @@ def test_shipped_policy_allows_every_tool_the_agent_uses():
     assert not blocked, f"policy would block tools the agent needs: {blocked}"
 
 
-def test_policy_plugin_runs_first_in_the_app():
-    assert isinstance(app.plugins[0], ToolPolicyPlugin)
-    assert any(isinstance(p, ReadOnlyAndRedactionPlugin) for p in app.plugins)
+def test_policy_plugin_runs_before_any_plugin_that_can_act_on_tools():
+    kinds = [type(p).__name__ for p in app.plugins]
+    policy = kinds.index("ToolPolicyPlugin")
+    # Only the observe-only metrics plugin may come before the policy.
+    assert set(kinds[:policy]) <= {"InvestigationMetricsPlugin"}
+    assert policy < kinds.index("ReadOnlyAndRedactionPlugin")
 
 
 @pytest.mark.parametrize("tool", ["restart_deployment", "get_secret", "kubectl_exec"])

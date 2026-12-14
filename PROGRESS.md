@@ -72,3 +72,11 @@
 - Live demo `uv run python -m demos.policy_demo` on minikube (namespace `policy-demo`, fake secret): without the policy the agent restarted the deployment and printed the secret password; with it both calls returned `permission_denied`, no restart, no leak.
 - Second bug found by the demo: redaction missed env-style names (`DB_PASSWORD=...`: `\b` fails after `_`) and secret-named dict keys. Fixed in `app/redaction.py`, regression tests in `tests/unit/test_redaction_env_style.py`. Rerun: even without the policy the password is now masked.
 - `tests/unit`: 54 passed; lint clean.
+
+## 2026-12-14: Day 9, observability and governance (local equivalent of Cloud Trace / Monitoring)
+- `InvestigationMetricsPlugin` (`app/investigation_metrics.py`), registered first (observe-only, so calls blocked by the policy are still counted): OTel histograms `k8s_investigator.investigation.{duration,tokens,tool_calls,model_calls}` with buckets sized for investigations. ADK itself already emits per-call spans and metrics; it is configured by `OTEL_EXPORTER_OTLP_*` env vars in `get_fast_api_app`.
+- `observability/`: docker compose with Jaeger 2.11 (traces, OTLP 4318) and Prometheus 3.7 (OTLP receiver, alert rules), ports bound to 127.0.0.1, 300 MB limits; `otel.env`; alert rules (p99 duration > 120 s, p99 tokens > 50k, model errors) with `promtool` tests (pass).
+- Content capture: ADK defaults `ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS` to on; `otel.env` turns it off. Verified on real spans: only metadata (model, tokens, tool name, durations).
+- Live: 2 investigations through the server -> Jaeger traces with 18 spans each; Prometheus averages 13.6 s, 30.7k tokens, 5 tool calls, 6 model calls.
+- `docs/governance/agent-governance.md`: ownership, least-privilege layers, memory rules, change management, eval pass criteria, telemetry access, known gaps; every enforced rule points to its code and test.
+- `tests/unit`: 56 passed (new `test_investigation_metrics.py` runs the real ADK runner with a scripted model and an in-memory metric reader).

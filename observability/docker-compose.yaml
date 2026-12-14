@@ -1,0 +1,29 @@
+# Local observability for the agent: traces in Jaeger, metrics + alerts in Prometheus.
+# The same OpenTelemetry data ADK sends to Cloud Trace / Cloud Monitoring when
+# deployed, kept on your machine for free.
+#
+#   docker compose -f observability/docker-compose.yaml up -d
+#   Jaeger UI:      http://localhost:16686
+#   Prometheus UI:  http://localhost:9090  (Alerts tab for the budget rules)
+services:
+  jaeger:
+    image: jaegertracing/jaeger:2.11.0
+    ports:
+      - "127.0.0.1:16686:16686"   # UI
+      - "127.0.0.1:4318:4318"     # OTLP over HTTP (traces)
+    mem_limit: 300m
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.7.3
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.enable-otlp-receiver          # accepts OTLP metrics at /api/v1/otlp/v1/metrics
+      - --storage.tsdb.retention.time=7d
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
+    mem_limit: 300m
+    restart: unless-stopped

@@ -1,0 +1,44 @@
+# promtool unit tests for the budget alerts:
+#   docker run --rm -v "$PWD/observability:/w" -w /w --entrypoint promtool prom/prometheus:v3.7.3 test rules alert_rules_test.yml
+rule_files: [alert_rules.yml]
+evaluation_interval: 1m
+tests:
+  - name: over budget - every investigation uses 50k-75k tokens and 120-180 s
+    interval: 1m
+    input_series:
+      - {series: 'k8s_investigator_investigation_tokens_bucket{le="30000"}', values: '0+0x60'}
+      - {series: 'k8s_investigator_investigation_tokens_bucket{le="50000"}', values: '0+0x60'}
+      - {series: 'k8s_investigator_investigation_tokens_bucket{le="75000"}', values: '0+1x60'}
+      - {series: 'k8s_investigator_investigation_tokens_bucket{le="+Inf"}', values: '0+1x60'}
+      - {series: 'k8s_investigator_investigation_duration_seconds_bucket{le="90"}', values: '0+0x60'}
+      - {series: 'k8s_investigator_investigation_duration_seconds_bucket{le="120"}', values: '0+0x60'}
+      - {series: 'k8s_investigator_investigation_duration_seconds_bucket{le="180"}', values: '0+1x60'}
+      - {series: 'k8s_investigator_investigation_duration_seconds_bucket{le="+Inf"}', values: '0+1x60'}
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: InvestigationTokenBudgetExceeded
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "p99 tokens per investigation is above 50,000"
+              description: "Usually a tool returning very large output or a loop of repeated tool calls."
+      - eval_time: 60m
+        alertname: InvestigationDurationBudgetExceeded
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "p99 investigation duration is above 120 s"
+              description: "Check traces in Jaeger for slow model calls or retries (free-tier 429/503)."
+
+  - name: within budget - 10k-20k tokens and 10-15 s
+    interval: 1m
+    input_series:
+      - {series: 'k8s_investigator_investigation_tokens_bucket{le="10000"}', values: '0+0x60'}
+      - {series: 'k8s_investigator_investigation_tokens_bucket{le="20000"}', values: '0+1x60'}
+      - {series: 'k8s_investigator_investigation_tokens_bucket{le="+Inf"}', values: '0+1x60'}
+      - {series: 'k8s_investigator_investigation_duration_seconds_bucket{le="10"}', values: '0+0x60'}
+      - {series: 'k8s_investigator_investigation_duration_seconds_bucket{le="15"}', values: '0+1x60'}
+      - {series: 'k8s_investigator_investigation_duration_seconds_bucket{le="+Inf"}', values: '0+1x60'}
+    alert_rule_test:
+      - {eval_time: 60m, alertname: InvestigationTokenBudgetExceeded, exp_alerts: []}
+      - {eval_time: 60m, alertname: InvestigationDurationBudgetExceeded, exp_alerts: []}

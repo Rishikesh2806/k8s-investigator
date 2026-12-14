@@ -55,7 +55,7 @@ Defence in depth, each layer independent of the model's behaviour:
 
 | What | Result |
 |---|---|
-| Unit tests | 54 passing (tools, parser, redaction, plugins, tool policy, MCP auth, memory) |
+| Unit tests | 56 passing (tools, parser, redaction, plugins, tool policy, metrics, MCP auth, memory), plus promtool tests for the alert rules |
 | Live end-to-end tests (minikube) | 10 passing: 8 tool tests + 2 full-agent runs, which also check no mutating "Verify" commands, unshortened evidence sources and dated timeline rows |
 | Eval: basic set (3 cases: offline log bundle, pasted logs, live pod) | 3/3, response quality 5.0 / 5 (threshold 4.0) |
 | Eval: 10 synthesized incidents (Vertex AI judges incl. a custom `grounded_diagnosis` metric) | Used to measure instruction changes: the NetworkPolicy case went from 0.67 to 1.00 task success and the missing-deployment case from 0.40 to 1.00 tool-use quality; two regressions found, instructions refined |
@@ -100,6 +100,24 @@ agents-cli eval generate --dataset tests/eval/datasets/basic-dataset.json --conc
 agents-cli eval grade --traces artifacts/traces/<file>.json --config tests/eval/eval_config.yaml --qps 0.2
 ```
 
+## Observability
+
+ADK emits OpenTelemetry traces and metrics; `InvestigationMetricsPlugin` adds per-investigation totals (duration, tokens, tool calls, model calls). Locally they go to Jaeger and Prometheus (deployed, the same data would go to Cloud Trace and Cloud Monitoring):
+
+```bash
+docker compose -f observability/docker-compose.yaml up -d
+uv run --env-file .env --env-file observability/otel.env uvicorn app.fast_api_app:app --port 8000
+# Jaeger (traces):            http://localhost:16686
+# Prometheus (metrics/alerts): http://localhost:9090
+```
+
+- **Traces:** one per investigation, about 18 spans (workflow, agents, each model call, each tool call) with durations and token counts.
+- **Measured on minikube** (2 investigations, `gemini-3.5-flash-lite`): on average 13.6 s, ~30.7k tokens, 5 tool calls, 6 model calls per investigation.
+- **Budget alerts** (`observability/alert_rules.yml`): p99 duration > 120 s, p99 tokens > 50,000, any model errors. Unit-tested with `promtool test rules observability/alert_rules_test.yml`.
+- **Privacy:** prompts, tool arguments and tool output are *not* stored in traces (ADK captures them by default; `otel.env` turns that off). Verified on real spans.
+
+Who owns what, what the agent may do and remember, review rules and eval pass criteria: [docs/governance/agent-governance.md](docs/governance/agent-governance.md).
+
 ## Deployment (prepared, not yet run)
 
 The cloud setup is written but has not been deployed, because no billing-enabled Google Cloud account was available:
@@ -125,6 +143,7 @@ app/
   plugins.py            # ReadOnlyAndRedactionPlugin (kubectl argument checks + redaction)
   tool_policy.py        # ToolPolicyPlugin: least-privilege allow list, default deny, audit log
   tool_policy.yaml      # the policy itself
+  investigation_metrics.py  # per-investigation OTel metrics (tokens, tool calls, duration)
   redaction.py          # secret redaction
   schemas.py            # Pydantic schemas for findings and report
   report_formatter.py   # Markdown report
@@ -133,6 +152,8 @@ app/
   fast_api_app.py       # ADK web server, A2A routes
 mcp_server/             # MCP server, Dockerfile, Kubernetes manifest
 demos/policy_demo.py    # live demo: dangerous tools added, policy blocks them
+observability/          # Jaeger + Prometheus compose, alert rules and their tests, OTel env
+docs/governance/        # agent governance document
 tests/unit|e2e|integration|eval
 deployment/terraform/
 sample_logs/            # offline incident bundle used in evals

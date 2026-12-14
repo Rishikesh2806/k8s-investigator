@@ -1,0 +1,28 @@
+# Investigation budgets (same thresholds as the cloud alert policy in the course).
+# Metrics come from InvestigationMetricsPlugin (app/investigation_metrics.py).
+groups:
+  - name: k8s-investigator-budgets
+    rules:
+      - alert: InvestigationDurationBudgetExceeded
+        expr: |
+          histogram_quantile(0.99,
+            sum by (le) (rate(k8s_investigator_investigation_duration_seconds_bucket[1h]))
+          ) > 120
+        labels: {severity: warning}
+        annotations:
+          summary: "p99 investigation duration is above 120 s"
+          description: "Check traces in Jaeger for slow model calls or retries (free-tier 429/503)."
+      - alert: InvestigationTokenBudgetExceeded
+        expr: |
+          histogram_quantile(0.99,
+            sum by (le) (rate(k8s_investigator_investigation_tokens_bucket[1h]))
+          ) > 50000
+        labels: {severity: warning}
+        annotations:
+          summary: "p99 tokens per investigation is above 50,000"
+          description: "Usually a tool returning very large output or a loop of repeated tool calls."
+      - alert: InvestigationModelErrors
+        expr: sum(increase(k8s_investigator_investigation_duration_seconds_count{outcome="model_error"}[1h])) > 0
+        labels: {severity: info}
+        annotations:
+          summary: "Investigations hit model errors in the last hour"

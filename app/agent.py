@@ -24,6 +24,7 @@ from google.adk.workflow import START, Workflow
 from google.genai import types
 
 from app.incident_memory import save_incident_to_memory
+from app.investigation_metrics import InvestigationMetricsPlugin
 from app.plugins import ReadOnlyAndRedactionPlugin
 from app.report_formatter import format_report
 from app.schemas import IncidentAnalysisReport, InvestigationFindings
@@ -213,7 +214,13 @@ root_agent = Workflow(
 app = App(
     root_agent=root_agent,
     name="app",
-    # Order matters: the least-privilege policy runs first, so a tool it denies
-    # never runs; then kubectl argument checks and secret redaction.
-    plugins=[ToolPolicyPlugin(), ReadOnlyAndRedactionPlugin()],
+    # Order matters. Metrics first: it only observes, and ADK skips later
+    # plugins once one blocks a call, so blocked calls are still counted. Then
+    # the least-privilege policy, so a tool it denies never runs; then kubectl
+    # argument checks and secret redaction.
+    plugins=[
+        InvestigationMetricsPlugin(),
+        ToolPolicyPlugin(),
+        ReadOnlyAndRedactionPlugin(),
+    ],
 )
