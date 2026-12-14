@@ -8,11 +8,12 @@ Built with Google's [Agent Development Kit (ADK) 2.x](https://adk.dev/) and Gemi
 "The nginx-broken deployment in the default namespace is not coming up. Investigate."
 
 -> Root cause (high confidence): Invalid container image tag nginx:doesnotexist-1.0
-   Evidence E3: kubectl get events ... "Failed to pull image "nginx:doesnotexist-1.0": ... not found"
-   Fix (changes the cluster; review first): kubectl set image deployment/nginx-broken nginx=<valid tag>
-   Verify (read-only): kubectl rollout status deployment/nginx-broken -n default
-   Seen before (from memory): same resource, same cause, confirmed by today's live evidence
+   Evidence E3: kubectl get events ... Back-off pulling image "nginx:doesnotexist-1.0" ... Error: ImagePullBackOff
+   Fix (changes the cluster; review before running): kubectl set image deployment/nginx-broken nginx=nginx:alpine -n default
+   Verify: kubectl rollout status deployment/nginx-broken -n default
 ```
+
+*Abridged from a real run (35 s, 4 read-only tool calls). The full, unedited report is in [docs/sample-report.md](docs/sample-report.md).*
 
 ## Architecture
 
@@ -178,6 +179,7 @@ mcp_server/             # MCP server, Dockerfile, Kubernetes manifest
 demos/policy_demo.py    # live demo: dangerous tools added, policy blocks them
 observability/          # Jaeger + Prometheus compose, alert rules and their tests, OTel env
 docs/governance/        # agent governance document
+docs/sample-report.md   # one full, unedited report from a real run
 tests/unit|e2e|integration|eval
 deployment/terraform/
 deployment/k8s/in-cluster/  # agent manifest (workload identity) + minikube deploy script
